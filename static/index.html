@@ -1,0 +1,86 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>YT Offline</title>
+<style>
+:root{--bg:#0f0f0f;--bar:#212121;--card:#181818;--txt:#f1f1f1;--sub:#aaa;--red:#f00}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font-family:Roboto,Segoe UI,Arial,sans-serif}
+header{position:sticky;top:0;z-index:5;background:var(--bar);display:flex;gap:10px;align-items:center;padding:10px 16px;flex-wrap:wrap}
+.logo{font-weight:700;font-size:20px;display:flex;align-items:center;gap:6px;cursor:pointer}.logo b{color:var(--red);font-size:26px}
+.search{flex:1;min-width:180px;max-width:560px;display:flex}.search input{flex:1;background:#121212;border:1px solid #303030;color:var(--txt);padding:9px 14px;border-radius:20px 0 0 20px;font-size:15px;outline:none}
+.search button{border-radius:0 20px 20px 0}
+button{background:#303030;color:#fff;border:0;border-radius:18px;padding:9px 14px;font-weight:600;cursor:pointer;font-size:14px}button:hover{background:#444}
+button.red{background:var(--red)}button.red:hover{background:#cc0000}button.green{background:#2a7a2a}
+nav{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:20px 14px;padding:20px 16px 90px}
+.card{background:var(--card);border-radius:12px;overflow:hidden}.card img{width:100%;aspect-ratio:16/9;object-fit:cover;background:#222;display:block}
+.th{position:relative;cursor:pointer}.dur{position:absolute;right:6px;bottom:6px;background:#000c;padding:1px 5px;border-radius:4px;font-size:12px}
+.meta{padding:10px 12px 4px}.t{font-weight:600;font-size:14px;line-height:1.3;max-height:2.6em;overflow:hidden}.c{color:var(--sub);font-size:13px;margin-top:4px}
+.act{padding:8px 12px 12px;display:flex;gap:8px}
+#msg{padding:50px 20px;color:var(--sub);font-size:16px;max-width:760px;white-space:pre-wrap}
+footer{position:fixed;bottom:0;left:0;right:0;background:var(--bar);padding:8px 16px;display:flex;gap:12px;align-items:center;font-size:13px}
+#bar{flex:0 0 200px;height:6px;background:#444;border-radius:3px;overflow:hidden}#bar i{display:block;height:100%;width:0;background:var(--red)}
+.modal{position:fixed;inset:0;background:#000d;display:none;align-items:center;justify-content:center;z-index:10;padding:14px}
+.box{background:#181818;border-radius:14px;padding:20px;width:100%;max-width:480px;max-height:92vh;overflow:auto}
+.box label{display:block;font-weight:600;margin:14px 0 4px;font-size:13px}.box input,.box select{width:100%;padding:9px;background:#121212;border:1px solid #333;color:#fff;border-radius:8px}
+video{width:100%;max-height:80vh;background:#000;border-radius:10px}.small{color:var(--sub);font-size:12px;margin-top:6px}
+</style></head><body>
+<header>
+ <div class="logo" onclick="home()"><b>▶</b> YT Offline</div>
+ <form class="search" onsubmit="event.preventDefault();doSearch()"><input id="q" placeholder="Search"><button class="red" style="border-radius:0 20px 20px 0">🔍</button></form>
+ <nav><button onclick="home()">Home</button><button onclick="showLib()">Library</button>
+ <button class="red" onclick="dlMax()">⬇⬇ Download Maximum</button><button onclick="openSet()" id="acct">👤 Sign in / Settings</button></nav>
+</header>
+<div id="grid"></div>
+<footer><span id="st">Ready</span><div id="bar"><i></i></div><button id="stop" style="display:none" onclick="fetch('/api/stop',{method:'POST'})">Stop</button></footer>
+
+<div class="modal" id="pm" onclick="if(event.target==this)closeP()"><div class="box" style="max-width:1000px"><video id="vid" controls></video><div id="vt" style="margin-top:10px;font-weight:600"></div></div></div>
+<div class="modal" id="sm" onclick="if(event.target==this)this.style.display='none'"><div class="box">
+ <h3 style="margin:0">Settings / Sign in</h3>
+ <label>Sign in: use the YouTube login of this browser (log in to YouTube in it first)</label><select id="s_browser"></select>
+ <label>…or path to a cookies.txt file (if the browser blocks cookie access)</label><input id="s_cf">
+ <label>Download folder (on the PC running the server)</label><input id="s_folder">
+ <label>Download Maximum limit (GB for the whole library)</label><input id="s_lim" type="number" step="0.5" min="0.5">
+ <label>Max quality</label><select id="s_q"><option>360</option><option>480</option><option>720</option><option>1080</option><option>1440</option><option>2160</option></select>
+ <div class="small" id="ffw"></div>
+ <div style="margin-top:18px;display:flex;gap:8px"><button class="red" onclick="saveSet()">Save</button><button onclick="sm.style.display='none'">Cancel</button></div>
+</div></div>
+<script>
+const $=id=>document.getElementById(id),grid=$('grid');let items=[],view='home',lib=new Set(),sm=$('sm'),lastTick=-1;
+const dur=s=>{if(!s)return'';s|=0;const h=s/3600|0,m=(s%3600)/60|0,x=s%60;return(h?h+':'+String(m).padStart(2,'0'):m)+':'+String(x).padStart(2,'0')};
+const esc=s=>(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function refreshLib(){try{const r=await(await fetch('/api/library')).json();lib=new Set(r.items.map(i=>i.id));return r}catch(e){return{items:[],used_gb:0,limit_gb:0}}}
+function render(list,isLib,empty){
+ if(!list.length){grid.innerHTML='<div id="msg">'+esc(empty)+'</div>';grid.style.display='block';return}
+ grid.style.display='grid';
+ grid.innerHTML=list.map(v=>{const d=lib.has(v.id);const img=(isLib||!navigator.onLine)?`/thumb/${v.id}`:`https://i.ytimg.com/vi/${v.id}/mqdefault.jpg`;
+ return`<div class="card"><div class="th" onclick="${d?`play('${v.id}')`:`dl('${v.id}')`}"><img loading="lazy" src="${img}" onerror="this.onerror=null;this.src='/thumb/${v.id}'"><span class="dur">${dur(v.duration)}</span></div>
+ <div class="meta"><div class="t">${esc(v.title)}</div><div class="c">${esc(v.channel)}</div></div>
+ <div class="act">${d?`<button class="green" onclick="play('${v.id}')">▶ Play offline</button>`+(isLib?`<button onclick="del('${v.id}')">🗑</button>`:''):`<button class="red" onclick="dl('${v.id}')">⬇ Download</button>`}</div></div>`}).join('')}
+async function load(url,empty){grid.innerHTML='<div id="msg">Loading…</div>';grid.style.display='block';await refreshLib();
+ try{const r=await(await fetch(url)).json();items=r.items;render(items,false,r.error||empty)}catch(e){items=[];render([],false,'Cannot reach the YT Offline server. Is it running?')}}
+function home(){view='home';load('/api/feed','Nothing found.')}
+function doSearch(){const q=$('q').value.trim();if(!q)return;view='search';load('/api/feed?q='+encodeURIComponent(q),'No results.')}
+async function showLib(){view='lib';const r=await refreshLib();items=r.items;render(items,true,'Nothing downloaded yet. Downloaded videos show up here and play offline.');$('st').textContent=`Library: ${r.items.length} videos, ${r.used_gb} GB of ${r.limit_gb} GB limit`}
+async function post(u,b){return(await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})})).json()}
+async function dl(id){const v=items.find(x=>x.id==id);if(v){const r=await post('/api/download',{items:[v]});if(r.error)alert(r.error);poll()}}
+async function dlMax(){if(view=='lib'){alert('Open Home (or a search) first - Download Maximum grabs every video on the page.');return}
+ const todo=items.filter(v=>!lib.has(v.id));if(!todo.length){alert('Nothing new on this page.');return}
+ const r=await refreshLib();if(confirm(`Download up to ${todo.length} videos from this page?\nIt stops when your library reaches ${r.limit_gb} GB (change in Settings).`)){const x=await post('/api/download',{items:todo});if(x.error)alert(x.error);poll()}}
+function play(id){const v=$('vid');v.src='/media/'+id;$('vt').textContent=(items.find(x=>x.id==id)||{}).title||'';$('pm').style.display='flex';v.play()}
+function closeP(){const v=$('vid');v.pause();v.removeAttribute('src');v.load();$('pm').style.display='none'}
+async function del(id){if(confirm('Delete this downloaded video from disk?')){await fetch('/api/library/'+id,{method:'DELETE'});showLib()}}
+let polling=false;async function poll(){if(polling)return;polling=true;
+ while(true){let s;try{s=await(await fetch('/api/status')).json()}catch(e){break}
+  $('st').textContent=s.msg;$('bar').firstElementChild.style.width=s.progress+'%';$('stop').style.display=s.busy?'':'none';
+  if(s.tick!=lastTick){lastTick=s.tick;await refreshLib();view=='lib'?showLibKeep():render(items,false,'')}
+  if(!s.busy&&s.pending==0)break;await new Promise(r=>setTimeout(r,1000))}
+ polling=false}
+async function showLibKeep(){const r=await refreshLib();items=r.items;render(items,true,'Nothing downloaded yet.')}
+async function openSet(){const s=await(await fetch('/api/settings')).json();
+ $('s_browser').innerHTML=['none','firefox','chrome','edge','brave','opera','chromium'].map(b=>`<option ${b==s.browser?'selected':''}>${b}</option>`).join('');
+ $('s_cf').value=s.cookiefile;$('s_folder').value=s.folder;$('s_lim').value=s.limit_gb;$('s_q').value=s.quality;
+ $('ffw').textContent=s.ffmpeg?'ffmpeg found - full quality available.':'Tip: install ffmpeg on the PC for best quality (otherwise max ~720p).';sm.style.display='flex'}
+async function saveSet(){const r=await post('/api/settings',{browser:$('s_browser').value,cookiefile:$('s_cf').value,folder:$('s_folder').value,limit_gb:$('s_lim').value,quality:$('s_q').value});
+ if(r.error){alert(r.error);return}sm.style.display='none';$('acct').textContent=$('s_browser').value!='none'||$('s_cf').value?'👤 Signed in ('+($('s_browser').value!='none'?$('s_browser').value:'cookies.txt')+')':'👤 Sign in / Settings';home()}
+fetch('/api/settings').then(r=>r.json()).then(s=>{if(s.browser!='none')$('acct').textContent='👤 Signed in ('+s.browser+')';else if(s.cookiefile)$('acct').textContent='👤 Signed in (cookies.txt)'});
+home();poll();
+</script></body></html>
